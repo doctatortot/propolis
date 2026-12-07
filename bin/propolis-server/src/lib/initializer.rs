@@ -1697,7 +1697,13 @@ impl MachineInitializer<'_> {
         }
         // Note that if `self.spec.board.has_legacy_cpu_topology()`, the
         // computed cpus_per_socket is effectively ignored.
-        let cpus_per_socket = cpus / sockets;
+        let cpus_per_socket = if self.spec.board.has_legacy_cpu_topology() {
+            // TODO: legacy topo means partial specialization on the CPU count.
+            // all kind of bogus but this is what the bits were.
+            cpus
+        } else {
+            cpus / sockets
+        };
 
         let topo_actions = self.topo_cpuid_actions()?;
         info!(self.log, "computed cpu topo actions {:?}", topo_actions);
