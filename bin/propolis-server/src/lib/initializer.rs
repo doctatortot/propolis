@@ -1700,6 +1700,7 @@ impl MachineInitializer<'_> {
             let specialized = propolis::cpuid::Specializer::new(
                 topo.cpuid_vcpus_per_package(),
             )
+            .with_cache_topo(topo.cpuid_max_sharing_l3())
             .with_cpu_topo(has_smt, topo_actions.leaves_to_set.iter().copied())
             .with_vcpuid(vcpu.id)
             .clear_cpu_topo(topo_actions.leaves_to_clear.iter().copied())

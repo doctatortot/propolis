@@ -146,6 +146,8 @@ pub(crate) enum TopologyError {
     // XXX: More judicious use of NonZero to prevent this altogether?
     #[error("VM must have at least one socket")]
     InvalidSocketCount,
+    #[error("VM must have L3 caches spanning at least one vCPU")]
+    InvalidMaxSharingL3,
     #[error("vCPUs must evenly be distributed across sockets")]
     NonHomogeneousSockets,
     #[error("SMT requires even number of vCPUs")]
@@ -257,6 +259,7 @@ pub(crate) struct VmTopology {
 
     legacy: bool,
     cpuid_vcpus_per_package: NonZeroU16,
+    cpuid_max_sharing_l3: NonZeroU16,
     smbios_core_count: u16,
     smbios_thread_count: u16,
     smbios_hardware_thread: bool,
@@ -270,21 +273,31 @@ impl VmTopology {
         cpus: u16,
         spec_topology: CpuTopology,
     ) -> Result<Self, TopologyError> {
-        let CpuTopology { has_smt, sockets, .. } = spec_topology;
+        let CpuTopology { has_smt, sockets, max_sharing_l3, .. } =
+            spec_topology;
         if cpus == 0 {
             return Err(TopologyError::InvalidCpuCount);
         }
         if sockets == 0 {
             return Err(TopologyError::InvalidSocketCount);
         }
+        let max_sharing_l3 = if let Some(v) = NonZeroU16::new(max_sharing_l3) {
+            v
+        } else {
+            return Err(TopologyError::InvalidMaxSharingL3);
+        };
         if !cpus.is_multiple_of(sockets) {
             return Err(TopologyError::NonHomogeneousSockets);
         }
-        let cpuid_vcpus_per_package = NonZeroU16::new(cpus / sockets)
-            .expect("non-zero vCPUs evenly divided by non-zero sockets");
-
         let legacy =
             spec_topology == CpuTopology::legacy_single_thread_sockets(cpus);
+
+        let cpuid_vcpus_per_package = if legacy {
+            NonZeroU16::new(cpus).expect("non-zero vCPUs")
+        } else {
+            NonZeroU16::new(cpus / sockets)
+                .expect("non-zero vCPUs evenly divided by non-zero sockets")
+        };
 
         // There is (for now) a single SMBIOS Type 4 table describing all
         // vCPUs, regardless of the socket count.
@@ -309,6 +322,7 @@ impl VmTopology {
             spec: spec_topology,
             legacy,
             cpuid_vcpus_per_package,
+            cpuid_max_sharing_l3: max_sharing_l3,
             smbios_core_count,
             smbios_thread_count: cpus,
             smbios_hardware_thread,
@@ -342,6 +356,12 @@ impl VmTopology {
     /// one package.
     pub fn cpuid_vcpus_per_package(&self) -> NonZeroU16 {
         self.cpuid_vcpus_per_package
+    }
+
+    /// The maximum number of vCPUs that specialized CPUID topology leaves may
+    /// describe as sharing an L3 cache.
+    pub fn cpuid_max_sharing_l3(&self) -> NonZeroU16 {
+        self.cpuid_max_sharing_l3
     }
 
     /// The core count reported in the SMBIOS Type 4 (processor) table.
@@ -599,7 +619,7 @@ mod test {
             assert!(VmTopology::new(cpus, topo).unwrap().is_legacy());
             assert_eq!(
                 from_spec(cpus, topo),
-                Ok((1, cpus, cpus, false)),
+                Ok((cpus, cpus, cpus, false)),
                 "Legacy Topology {cpus} vCPUs"
             );
         }
